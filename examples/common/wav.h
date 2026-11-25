@@ -28,4 +28,9 @@ namespace transcribe_cli {
 // averaging channels. Any sample rate other than 16 kHz is an error.
 bool load_wav_mono_16k(const std::string & path, std::vector<float> & out_pcm, std::string & out_error);
 
+// Same contract, for a WAV file already in memory (the server receives audio
+// as an HTTP part, never as a path). The samples are decoded before `data`
+// goes out of scope.
+bool load_wav_mono_16k_memory(const void * data, size_t size, std::vector<float> & out_pcm, std::string & out_error);
+
 }  // namespace transcribe_cli

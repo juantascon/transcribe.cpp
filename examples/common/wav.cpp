@@ -32,17 +32,17 @@ std::string format_size_t(size_t v) {
     return std::string(buf);
 }
 
-}  // namespace
+// Human-readable name for the WAV source, used in error messages only.
+std::string resample_hint(const std::string & source) {
+    return "Resample first, e.g.:\n" + std::string("  sox '") + source + "' -r 16000 -c 1 out.wav\n" + "  ffmpeg -i '" +
+           source + "' -ar 16000 -ac 1 out.wav";
+}
 
-bool load_wav_mono_16k(const std::string & path, std::vector<float> & out_pcm, std::string & out_error) {
+// Decode an initialized dr_wav handle into mono 16 kHz float32. Takes
+// ownership of the handle's buffers: uninitializes it on every path.
+bool decode_mono_16k(drwav & wav, const std::string & source, std::vector<float> & out_pcm, std::string & out_error) {
     out_pcm.clear();
     out_error.clear();
-
-    drwav wav;
-    if (!drwav_init_file(&wav, path.c_str(), nullptr)) {
-        out_error = "could not open WAV file '" + path + "'";
-        return false;
-    }
 
     // Snapshot every wav.* field we care about BEFORE drwav_uninit. The
     // dr_wav struct fields are documented as readable after uninit (it
@@ -54,8 +54,7 @@ bool load_wav_mono_16k(const std::string & path, std::vector<float> & out_pcm, s
 
     if (sample_rate != kRequiredSampleRate) {
         out_error = "WAV sample rate is " + std::to_string(sample_rate) +
-                    " Hz; transcribe.cpp v1 only accepts 16000 Hz." + " Resample first, e.g.:\n" + "  sox '" + path +
-                    "' -r 16000 -c 1 out.wav\n" + "  ffmpeg -i '" + path + "' -ar 16000 -ac 1 out.wav";
+                    " Hz; transcribe.cpp v1 only accepts 16000 Hz. " + resample_hint(source);
         drwav_uninit(&wav);
         return false;
     }
@@ -120,6 +119,39 @@ bool load_wav_mono_16k(const std::string & path, std::vector<float> & out_pcm, s
         out_pcm[i] = sum * inv_channels;
     }
     return true;
+}
+
+}  // namespace
+
+bool load_wav_mono_16k(const std::string & path, std::vector<float> & out_pcm, std::string & out_error) {
+    out_pcm.clear();
+    out_error.clear();
+
+    drwav wav;
+    if (!drwav_init_file(&wav, path.c_str(), nullptr)) {
+        out_error = "could not open WAV file '" + path + "'";
+        return false;
+    }
+    return decode_mono_16k(wav, path, out_pcm, out_error);
+}
+
+bool load_wav_mono_16k_memory(const void * data, size_t size, std::vector<float> & out_pcm, std::string & out_error) {
+    out_pcm.clear();
+    out_error.clear();
+
+    if (data == nullptr || size == 0) {
+        out_error = "audio part is empty";
+        return false;
+    }
+
+    drwav wav;
+    // dr_wav reads through the whole buffer during init/read; the caller's
+    // bytes must stay alive for the duration of this call, which they do.
+    if (!drwav_init_memory(&wav, data, size, nullptr)) {
+        out_error = "uploaded audio is not a decodable WAV file";
+        return false;
+    }
+    return decode_mono_16k(wav, "input.wav", out_pcm, out_error);
 }
 
 }  // namespace transcribe_cli

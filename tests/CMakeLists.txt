@@ -1770,3 +1770,50 @@ if(TRANSCRIBE_BUILD_EXAMPLES)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_langid_smoke.cmake)
     endif()
 endif()
+
+# -----------------------------------------------------------------------------
+# Example server (OpenAI-compatible /v1/audio/transcriptions)
+# -----------------------------------------------------------------------------
+#
+# Three unit tests cover the pure logic (HTTP framing, multipart parsing, the
+# OpenAI request/response mapping); they need no model and no sockets. The
+# end-to-end smoke spawns the real binary and speaks HTTP to it over a socket
+# using the synthetic parakeet fixture, so it is POSIX only and gated on uv
+# like the other fixture-dependent tests.
+
+if(TRANSCRIBE_BUILD_EXAMPLES)
+    foreach(_server_unit http multipart openai)
+        set(_target transcribe_server_${_server_unit}_unit)
+        add_executable(${_target}
+            server_${_server_unit}_unit.cpp)
+
+        target_link_libraries(${_target} PRIVATE transcribe-server-lib)
+
+        transcribe_apply_warnings(${_target})
+
+        add_test(NAME ${_target} COMMAND ${_target})
+    endforeach()
+
+    if(TRANSCRIBE_UV AND NOT WIN32)
+        add_executable(transcribe_server_e2e_smoke
+            server_e2e_smoke.cpp)
+
+        target_link_libraries(transcribe_server_e2e_smoke
+            PRIVATE transcribe-server-lib)
+
+        target_compile_definitions(transcribe_server_e2e_smoke PRIVATE
+            "TRANSCRIBE_TEST_SERVER_BIN=\"$<TARGET_FILE:transcribe-server>\""
+            "TRANSCRIBE_TEST_FIXTURES_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/fixtures\""
+            "TRANSCRIBE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/samples\"")
+
+        transcribe_apply_warnings(transcribe_server_e2e_smoke)
+
+        add_dependencies(transcribe_server_e2e_smoke transcribe-server fixtures)
+
+        add_test(NAME transcribe_server_e2e_smoke
+            COMMAND transcribe_server_e2e_smoke)
+        set_tests_properties(transcribe_server_e2e_smoke PROPERTIES
+            SKIP_RETURN_CODE 77
+            TIMEOUT 300)
+    endif()
+endif()

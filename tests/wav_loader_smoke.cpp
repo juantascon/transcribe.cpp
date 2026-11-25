@@ -18,6 +18,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -85,11 +86,61 @@ void test_load_missing() {
     CHECK(pcm.empty());
 }
 
+// Read the whole file, then decode it from memory. The server receives audio
+// as an HTTP part, so this is the path it actually exercises; it must agree
+// with the file loader sample for sample.
+void test_load_memory_matches_file() {
+    const std::string path = g_samples_dir + "/jfk.wav";
+
+    std::FILE * f = std::fopen(path.c_str(), "rb");
+    CHECK(f != nullptr);
+    if (f == nullptr) {
+        return;
+    }
+    std::string bytes;
+    char        buf[65536];
+    size_t      n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) {
+        bytes.append(buf, n);
+    }
+    std::fclose(f);
+    CHECK(!bytes.empty());
+
+    std::vector<float> from_file;
+    std::string        file_err;
+    CHECK(transcribe_cli::load_wav_mono_16k(path, from_file, file_err));
+
+    std::vector<float> from_memory;
+    std::string        memory_err;
+    CHECK(transcribe_cli::load_wav_mono_16k_memory(bytes.data(), bytes.size(), from_memory, memory_err));
+    CHECK(memory_err.empty());
+    CHECK(from_memory.size() == from_file.size());
+    CHECK(from_memory == from_file);
+}
+
+void test_load_memory_garbage() {
+    const char *       junk = "this is not a wav file";
+    std::vector<float> pcm  = { 1.0f };
+    std::string        err;
+    CHECK(!transcribe_cli::load_wav_mono_16k_memory(junk, std::strlen(junk), pcm, err));
+    CHECK(!err.empty());
+    CHECK(pcm.empty());
+
+    // Empty payload: the multipart layer keeps an empty `file` part, so the
+    // loader is what turns it into a client error.
+    std::vector<float> empty_pcm;
+    std::string        empty_err;
+    CHECK(!transcribe_cli::load_wav_mono_16k_memory("", 0, empty_pcm, empty_err));
+    CHECK(!empty_err.empty());
+}
+
 }  // namespace
 
 int main() {
     test_load_jfk();
     test_load_missing();
+    test_load_memory_matches_file();
+    test_load_memory_garbage();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "wav_loader_smoke: %d failures\n", g_failures);

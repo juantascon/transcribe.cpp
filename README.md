@@ -223,6 +223,34 @@ that (tensor storage padded or the mapping split, e.g. a file larger than the
 device's max buffer size). `TRANSCRIBE_NO_GATE_UP_ALIAS=1` forces the copying
 path.
 
+## Server (OpenAI-compatible)
+
+`transcribe-server` exposes the same runtime over HTTP with OpenAI's
+`/v1/audio/transcriptions` shape, so an existing `openai` client works by
+pointing its `base_url` at it:
+
+```bash
+build/bin/transcribe-server -m models/parakeet-tdt-0.6b-v2/parakeet-tdt-0.6b-v2-F32.gguf \
+  --host 127.0.0.1 --port 8080 --api-key sk-local
+```
+
+```bash
+curl -F file=@samples/jfk.wav -F model=whisper-1 \
+  -H 'Authorization: Bearer sk-local' \
+  http://127.0.0.1:8080/v1/audio/transcriptions
+# {"text":"..."}
+```
+
+Form fields: `file` (required, 16 kHz mono WAV), `model` (accepted, unused),
+`language`, `prompt`, and `response_format` = `json` (default) or `text`.
+`GET /healthz` is an unauthenticated liveness probe. Errors use OpenAI's
+`{"error":{"message":...,"type":...,"param":null,"code":null}}` envelope.
+
+One model and one session serve every request, handled one at a time in accept
+order — concurrent clients queue in the listen backlog rather than contending
+for the same device. `--api-key` is optional and off by default (the server
+binds to loopback); set it for anything reachable from another host.
+
 ## Bindings
 
 Official bindings wrap the C API for other languages:
