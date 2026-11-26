@@ -15,6 +15,10 @@ add_library(transcribe-server-lib STATIC
 target_include_directories(transcribe-server-lib
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
+        # openai.cpp (and its unit test) reads the transcribe_status enum to
+        # map a failed run onto an HTTP status. Header-only use: the archive
+        # still links against nothing.
+        ${CMAKE_SOURCE_DIR}/include
 )
 
 transcribe_apply_warnings(transcribe-server-lib)

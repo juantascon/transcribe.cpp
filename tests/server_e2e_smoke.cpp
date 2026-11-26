@@ -401,6 +401,44 @@ int main() {
         }
     }
 
+    // 9. language validation. A code the model does not advertise is a client
+    //    mistake, so it answers 400 with `param` naming the field (not 500),
+    //    and an advertised code is accepted and reaches the decode. Needs a
+    //    model that advertises general.languages, which the v3 parakeet
+    //    fixture does (the default fixture has none, so this is its own
+    //    server).
+    if (!real_model) {
+        int               lang_port  = 0;
+        const std::string lang_model = std::string(TRANSCRIBE_TEST_FIXTURES_DIR) + "/tokenizer_minimal_v3.gguf";
+        const pid_t       lang_pid   = spawn_server(lang_model, lang_port);
+        CHECK(lang_pid > 0);
+        if (lang_pid > 0) {
+            const std::string bad = http_exchange(lang_port, multipart_request(wav,
+                                                                               {
+                                                                                   { "language", "zz" }
+            },
+                                                                               bearer().c_str()));
+            CHECK(status_of(bad) == 400);
+            CHECK(has_header(bad, "\"param\":\"language\""));
+            CHECK(has_header(bad, "\"type\":\"invalid_request_error\""));
+            CHECK(has_header(bad, "zz"));
+
+            // An advertised code passes validation; what the toy model then
+            // does with the audio is its own business (200 or 500).
+            const std::string good        = http_exchange(lang_port, multipart_request(wav,
+                                                                                       {
+                                                                                           { "language", "en" }
+            },
+                                                                                       bearer().c_str()));
+            const int         good_status = status_of(good);
+            CHECK(good_status == 200 || good_status == 500);
+            CHECK(!has_header(good, "\"param\":\"language\""));
+
+            kill(lang_pid, SIGTERM);
+            waitpid(lang_pid, nullptr, 0);
+        }
+    }
+
     kill(pid, SIGTERM);
     int child_status = 0;
     waitpid(pid, &child_status, 0);

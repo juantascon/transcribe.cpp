@@ -2,6 +2,7 @@
 // mapping and response shapes of the example server.
 
 #include "openai.h"
+#include "transcribe.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -117,6 +118,50 @@ void test_error_envelope() {
     CHECK(has_infix(server_err.body, "\"type\":\"server_error\""));
 }
 
+void test_error_envelope_names_param() {
+    const srv::http_response res = srv::openai_error(400, "bad language", "language");
+    CHECK(res.status == 400);
+    CHECK(has_infix(res.body, "\"param\":\"language\""));
+}
+
+// A failed transcribe_run() is a client error only when the request itself is
+// at fault (bad language, bad prompt, audio the model cannot take); everything
+// else is a server-side failure. OpenAI's envelope names the offending form
+// field in `param`, so the mapping has to carry one where we can know it.
+void test_run_error_mapping() {
+    const srv::http_response lang = srv::openai_run_error(TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE, "unsupported language");
+    CHECK(lang.status == 400);
+    CHECK(has_infix(lang.body, "\"param\":\"language\""));
+    CHECK(has_infix(lang.body, "\"type\":\"invalid_request_error\""));
+    CHECK(has_infix(lang.body, "unsupported language"));
+
+    CHECK(srv::openai_run_error(TRANSCRIBE_ERR_INVALID_ARG, "invalid argument").status == 400);
+    CHECK(has_infix(srv::openai_run_error(TRANSCRIBE_ERR_INVALID_ARG, "invalid argument").body, "\"param\":null"));
+
+    CHECK(srv::openai_run_error(TRANSCRIBE_ERR_UNSUPPORTED_TASK, "unsupported task").status == 400);
+    const srv::http_response ts =
+        srv::openai_run_error(TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS, "unsupported timestamp granularity");
+    CHECK(ts.status == 400);
+    CHECK(has_infix(ts.body, "\"param\":\"timestamp_granularities\""));
+
+    // Audio-shaped client mistakes point at the upload itself.
+    const srv::http_response too_long = srv::openai_run_error(TRANSCRIBE_ERR_INPUT_TOO_LONG, "input audio too long");
+    CHECK(too_long.status == 400);
+    CHECK(has_infix(too_long.body, "\"param\":\"file\""));
+    const srv::http_response too_short = srv::openai_run_error(TRANSCRIBE_ERR_INPUT_TOO_SHORT, "input audio too short");
+    CHECK(too_short.status == 400);
+    CHECK(has_infix(too_short.body, "\"param\":\"file\""));
+
+    // Genuine server-side failures stay 500.
+    CHECK(srv::openai_run_error(TRANSCRIBE_ERR_OOM, "out of memory").status == 500);
+    CHECK(srv::openai_run_error(TRANSCRIBE_ERR_OUTPUT_TRUNCATED, "output truncated").status == 500);
+    CHECK(srv::openai_run_error(TRANSCRIBE_ERR_OUTPUT_REPETITION, "output repetition").status == 500);
+    CHECK(srv::openai_run_error(TRANSCRIBE_ERR_BACKEND, "backend error").status == 500);
+    const srv::http_response oom = srv::openai_run_error(TRANSCRIBE_ERR_OOM, "out of memory");
+    CHECK(has_infix(oom.body, "\"param\":null"));
+    CHECK(has_infix(oom.body, "\"type\":\"server_error\""));
+}
+
 void test_null_text_is_empty() {
     CHECK(srv::openai_transcription_json(nullptr).body == "{\"text\":\"\"}");
     CHECK(srv::openai_transcription_text(nullptr).body.empty());
@@ -132,6 +177,8 @@ int main() {
     test_json_response();
     test_text_response();
     test_error_envelope();
+    test_error_envelope_names_param();
+    test_run_error_mapping();
     test_null_text_is_empty();
 
     if (g_failures != 0) {

@@ -177,6 +177,30 @@ bool authorized(const server_state & state, const srv::http_request & req) {
     return req.authorization == "Bearer " + state.api_key;
 }
 
+// Message for a failed transcribe_run(). The library reports UNSUPPORTED_LANGUAGE
+// without naming the valid set (it never sees what the client asked for), so
+// the server adds both: otherwise a 400 leaves the caller guessing which code
+// the model wanted.
+std::string run_failure_message(server_state & state, int run_status, const std::string & language) {
+    if (run_status != TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE) {
+        return transcribe_status_string(run_status);
+    }
+    std::string             message = "unsupported language \"" + language + "\"";
+    transcribe_capabilities caps;
+    transcribe_capabilities_init(&caps);
+    if (transcribe_model_get_capabilities(state.model, &caps) != TRANSCRIBE_OK || caps.n_languages <= 0) {
+        return message;
+    }
+    message += "; this model supports:";
+    for (int i = 0; i < caps.n_languages; ++i) {
+        if (caps.languages[i] != nullptr) {
+            message += i == 0 ? " " : ", ";
+            message += caps.languages[i];
+        }
+    }
+    return message;
+}
+
 srv::http_response handle_transcription(server_state & state, const srv::http_request & req) {
     std::vector<srv::multipart_part> parts;
     const srv::multipart_state       mp = srv::multipart_parse(req.content_type, req.body, parts);
@@ -211,7 +235,7 @@ srv::http_response handle_transcription(server_state & state, const srv::http_re
 
     const transcribe_status run_st = transcribe_run(state.session, pcm.data(), static_cast<int>(pcm.size()), &rp);
     if (run_st != TRANSCRIBE_OK) {
-        return srv::openai_error(500, transcribe_status_string(run_st));
+        return srv::openai_run_error(run_st, run_failure_message(state, run_st, language));
     }
 
     const char * text = transcribe_full_text(state.session);

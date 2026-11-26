@@ -26,8 +26,17 @@ bool openai_parse_transcription(const std::vector<multipart_part> & parts,
                                 std::string &                       error);
 
 // Response shapes. The error envelope matches OpenAI's
-// {"error":{"message":...,"type":...,"param":null,"code":null}}.
-http_response openai_error(int status, const std::string & message);
+// {"error":{"message":...,"type":...,"param":null,"code":null}}; `param`
+// names the offending form field when we can know it (nullptr otherwise).
+http_response openai_error(int status, const std::string & message, const char * param = nullptr);
+
+// Error envelope for a failed transcribe_run(). Client-side parameter mistakes
+// (unsupported language, too-long audio, ...) answer 400 with `param` naming
+// the field, the way OpenAI's own API rejects a bad request; genuine
+// server-side failures (OOM, backend, truncated decode) stay 500. `run_status`
+// is a transcribe_status (include/transcribe.h), taken as int to match
+// transcribe_status_string().
+http_response openai_run_error(int run_status, const std::string & message);
 http_response openai_transcription_json(const char * text);
 http_response openai_transcription_text(const char * text);
 
